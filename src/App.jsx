@@ -15,8 +15,8 @@ function parseOtp(text) {
     .replace(/\d{1,2}[-/]\d{1,2}[-/]\d{4}/g, " ")
     .replace(/\d{1,2}:\d{2}(:\d{2})?/g, " ");
   const m = clean.match(/\[[^\]]+\]\s*(\d{4,8})(?!\d)/)
-         || clean.match(/(?<!\d)(\d{4,8})(?!\d)\s+is your/i)
-         || clean.match(/(?:code|mã)[^\d]{0,20}(\d{4,8})(?!\d)/i);
+    || clean.match(/(?<!\d)(\d{4,8})(?!\d)\s+is your/i)
+    || clean.match(/(?:code|mã)[^\d]{0,20}(\d{4,8})(?!\d)/i);
   if (m) return m[1];
   if (/^\s*[\[{]/.test(clean)) return "";
   const g = clean.match(OTP_RE);
@@ -48,7 +48,7 @@ export default function App() {
   const runId = useRef(0);
 
   const urls = input.split("\n").map(s => s.trim()).filter(Boolean);
-  const output = results.map(r => (r ? r.otp : "")).join("\n");
+  const output = results.map(r => (r ? r.otp : "non")).join("\n");
 
   useEffect(() => {
     return () => { runId.current++; };
