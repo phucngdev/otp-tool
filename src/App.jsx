@@ -101,7 +101,8 @@ export default function App() {
   }
 
   function copy() {
-    navigator.clipboard.writeText(output).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+    const copyText = results.map(r => (r && r.otp ? r.otp : "non")).join("\n");
+    navigator.clipboard.writeText(copyText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
   }
 
   return (
