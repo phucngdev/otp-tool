@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 
 const OTP_RE = /(?<!\d)(\d{4,8})(?!\d)/;
 
@@ -7,8 +7,8 @@ function extractToken(url) {
 }
 
 function parseOtp(text) {
-  // Response lỗi dạng {"message":"error","status":"fail"}|2027-02-12 -> 00000
-  if (/"status"\s*:\s*"fail"|"message"\s*:\s*"error"/i.test(text)) return "00000";
+  // Response lỗi dạng {"message":"error","status":"fail"}|2027-02-12 -> ""
+  if (/"status"\s*:\s*"fail"|"message"\s*:\s*"error"/i.test(text)) return "";
   // Bỏ ngày giờ để không bị nhầm thành OTP
   const clean = text
     .replace(/\d{4}[-/]\d{1,2}[-/]\d{1,2}/g, " ")
@@ -18,9 +18,9 @@ function parseOtp(text) {
          || clean.match(/(?<!\d)(\d{4,8})(?!\d)\s+is your/i)
          || clean.match(/(?:code|mã)[^\d]{0,20}(\d{4,8})(?!\d)/i);
   if (m) return m[1];
-  if (/^\s*[\[{]/.test(clean)) return "00000";
+  if (/^\s*[\[{]/.test(clean)) return "";
   const g = clean.match(OTP_RE);
-  return g ? g[1] : "00000";
+  return g ? g[1] : "";
 }
 
 async function fetchOtp(url, timeoutMs) {
@@ -29,10 +29,10 @@ async function fetchOtp(url, timeoutMs) {
   try {
     const res = await fetch("/api/proxy?url=" + encodeURIComponent(url), { signal: ctrl.signal });
     const text = await res.text();
-    if (!res.ok) return { otp: "00000", raw: `Lỗi ${res.status}: ${text.slice(0, 150)}` };
+    if (!res.ok) return { otp: "", raw: `Lỗi ${res.status}: ${text.slice(0, 150)}` };
     return { otp: parseOtp(text), raw: text.slice(0, 200) };
   } catch (e) {
-    return { otp: "00000", raw: "Lỗi: " + (e.name === "AbortError" ? "timeout" : e.message) };
+    return { otp: "", raw: "Lỗi: " + (e.name === "AbortError" ? "timeout" : e.message) };
   } finally {
     clearTimeout(t);
   }
@@ -50,25 +50,54 @@ export default function App() {
   const urls = input.split("\n").map(s => s.trim()).filter(Boolean);
   const output = results.map(r => (r ? r.otp : "")).join("\n");
 
-  async function run() {
+  useEffect(() => {
+    return () => { runId.current++; };
+  }, []);
+
+  async function startListening() {
     const id = ++runId.current;
     const list = urls;
+    if (!list.length) return;
     setRunning(true); setDone(0); setCopied(false);
     const out = new Array(list.length).fill(null);
     setResults(out.slice());
-    let next = 0, finished = 0;
-    async function worker() {
-      while (next < list.length && id === runId.current) {
-        const i = next++;
-        out[i] = await fetchOtp(list[i], 15000);
-        finished++;
-        setResults(out.slice());
-        setDone(finished);
-      }
-    }
+
     const n = Math.max(1, Math.min(30, Number(concurrency) || 10));
-    await Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
+
+    while (id === runId.current) {
+      const pendingIndices = [];
+      for (let i = 0; i < list.length; i++) {
+        if (!out[i] || !out[i].otp) pendingIndices.push(i);
+      }
+      if (pendingIndices.length === 0) break;
+
+      let next = 0;
+      async function worker() {
+        while (next < pendingIndices.length && id === runId.current) {
+          const idx = pendingIndices[next++];
+          out[idx] = await fetchOtp(list[idx], 15000);
+          if (id === runId.current) {
+            setResults(out.slice());
+            setDone(out.filter(r => r && r.otp).length);
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: Math.min(n, pendingIndices.length) }, worker));
+      if (id !== runId.current) break;
+
+      const remaining = out.filter(r => !r || !r.otp).length;
+      if (remaining === 0) break;
+
+      await new Promise(r => setTimeout(r, 2500));
+    }
+
     if (id === runId.current) setRunning(false);
+  }
+
+  function stopListening() {
+    runId.current++;
+    setRunning(false);
   }
 
   function copy() {
@@ -90,9 +119,15 @@ export default function App() {
             </div>
           </div>
           <div className="row">
-            <button className="primary" onClick={run} disabled={running || !urls.length}>
-              {running ? `Đang chạy ${done}/${urls.length}` : `Lấy OTP (${urls.length} link)`}
-            </button>
+            {running ? (
+              <button className="primary" onClick={stopListening}>
+                Đang lắng nghe ({done}/{urls.length}) — Dừng
+              </button>
+            ) : (
+              <button className="primary" onClick={startListening} disabled={!urls.length}>
+                Lấy OTP ({urls.length} link)
+              </button>
+            )}
             <button onClick={() => { runId.current++; setInput(""); setResults([]); setRunning(false); setDone(0); }}>Xoá</button>
           </div>
         </div>
@@ -101,8 +136,8 @@ export default function App() {
           <label htmlFor="out">Kết quả (mỗi OTP 1 dòng)</label>
           <textarea id="out" readOnly value={output} />
           <div className="row">
-            <button onClick={copy} disabled={!output}>{copied ? "Đã copy" : "Copy kết quả"}</button>
-            <span className="muted">Link lỗi hoặc không có OTP → 00000</span>
+            <button onClick={copy} disabled={!results.length}>{copied ? "Đã copy" : "Copy kết quả"}</button>
+            <span className="muted">Chưa có OTP hoặc lỗi → để trống</span>
           </div>
         </div>
       </div>
@@ -116,7 +151,7 @@ export default function App() {
                 <tr key={i}>
                   <td>{i + 1}</td>
                   <td className="out">{extractToken(urls[i] || "")}</td>
-                  <td className={"out " + (r && r.otp !== "00000" ? "ok" : "fail")}>{r ? r.otp : "…"}</td>
+                  <td className={"out " + (r && r.otp ? "ok" : "fail")}>{r ? r.otp : "…"}</td>
                   <td className="muted">{r ? r.raw : "đang chờ"}</td>
                 </tr>
               ))}
